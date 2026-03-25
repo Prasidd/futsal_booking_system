@@ -1,0 +1,77 @@
+/* App.css */
+.app-container {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.main-content {
+  flex: 1;
+}
+
+/* Navbar customization */
+.navbar {
+  padding: 1rem 0;
+}
+
+.nav-link {
+  font-weight: 500;
+  padding: 0.5rem 1rem !important;
+}
+
+.nav-link.active {
+  background-color: rgba(255, 255, 255, 0.1);
+  border-radius: 5px;
+}
+
+/* Hero section */
+.hero-section {
+  background: linear-gradient(135deg, #4361ee 0%, #3a0ca3 100%);
+}
+
+/* Card hover effects */
+.card {
+  transition: transform 0.3s ease, box-shadow 0.3s ease;
+}
+
+.card:hover {
+  transform: translateY(-5px);
+  box-shadow: 0 10px 20px rgba(0, 0, 0, 0.1) !important;
+}
+
+/* Badge styling */
+.badge {
+  font-weight: 500;
+  padding: 0.35em 0.65em;
+}
+
+/* Table styling */
+.table th {
+  font-weight: 600;
+  color: #495057;
+}
+
+/* Profile image placeholder */
+.profile-image-placeholder {
+  background: linear-gradient(135deg, #4361ee 0%, #3a0ca3 100%);
+}
+
+/* Responsive adjustments */
+@media (max-width: 768px) {
+  .display-4 {
+    font-size: 2rem;
+  }
+  
+  .hero-section .btn-lg {
+    width: 100%;
+    margin-bottom: 0.5rem;
+  }
+  
+  .navbar-nav {
+    margin-top: 1rem;
+  }
+  
+  .nav-link {
+    padding: 0.5rem 0 !important;
+  }
+}
