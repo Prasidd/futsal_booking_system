@@ -14,7 +14,7 @@ const PlayerNavbar = ({ onLogout }) => {
           to="/player/dashboard"
         >
           <i className="bi bi-dribbble fs-3 me-2"></i>
-          <span className="fw-bold">FutsalBook</span>
+          <span className="fw-bold">FPRS</span>
           <span className="badge bg-light text-primary ms-2">Player</span>
         </Link>
 

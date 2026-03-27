@@ -252,7 +252,7 @@ const BookingHistory = () => {
                             {p.name} ({p.contact}) - {p.position_needed} | Skill:{" "}
                             {getSkillLabel(p.skill)} [
                             {p.invitation_status === "rejected"
-                              ? "Rejected ❌"
+                              ? "Rejected "
                               : p.invitation_status}
                             ]
                           </div>
@@ -260,7 +260,7 @@ const BookingHistory = () => {
 
                         {booking.hasRejection && (
                           <div className="text-danger small mt-1">
-                            ⚠️ A player rejected this invitation
+                            A player rejected this invitation
                           </div>
                         )}
 

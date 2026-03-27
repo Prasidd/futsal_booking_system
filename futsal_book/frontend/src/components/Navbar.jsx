@@ -62,7 +62,7 @@ const Navbar = ({ onLogout }) => {
       <div className="container">
         <Link className="navbar-brand d-flex align-items-center" to="/">
           <i className="bi bi-dribbble fs-3 me-2"></i>
-          <span className="fw-bold">FutsalBook</span>
+          <span className="fw-bold">FPRS</span>
         </Link>
 
         <button

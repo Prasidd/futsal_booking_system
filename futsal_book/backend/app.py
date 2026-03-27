@@ -12,74 +12,161 @@ import numpy as np
 app = Flask(__name__)
 CORS(app)
 
-def get_replacement_players(team_id, rejected_player=None, limit=3):
+# ================= COLLABORATIVE FILTERING =================
+def get_collaborative_score(team_id, players):
     """
-    Get replacement players for a team.
-    If `rejected_player` is provided, prioritize players with same position and similar skill.
+    Compute a collaborative score for each player based on past match co-participation.
+    Players who played more with the team get higher score.
     """
     try:
-        team_pref = get_team_pref(team_id)
-
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
 
+        # 1️⃣ Get all players the team has played with
+        cursor.execute("""
+            SELECT pi.player_u_id AS player_id
+            FROM player_invitations pi
+            JOIN bookings b ON pi.b_id = b.b_id
+            WHERE b.u_id = %s AND pi.invitation_status='accepted'
+        """, (team_id,))
+        played_with = [r["player_id"] for r in cursor.fetchall()]
+
+        scores = {}
+        for p in players:
+            # 2️⃣ Count how many times player played with this team
+            count = played_with.count(p["id"])
+            scores[p["id"]] = count
+
+        # 3️⃣ Normalize scores to 0-1 range
+        max_count = max(scores.values()) if scores else 1
+        for pid in scores:
+            scores[pid] = scores[pid] / max_count
+
+        cursor.close()
+        conn.close()
+        return scores
+
+    except Exception as e:
+        print("COLLABORATIVE SCORE ERROR:", e)
+        return {p["id"]: 0 for p in players}
+
+def get_replacement_players(team_id, booking_id, rejected_player=None, limit=3):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        # ----------------- TEAM INFO -----------------
+        cursor.execute("SELECT u_location FROM users WHERE u_id=%s", (team_id,))
+        team_user = cursor.fetchone()
+        team_location = team_user["u_location"] if team_user else None
+
+        team_pref = get_team_pref(team_id)
+
+        # ----------------- REJECTED PLAYER POSITION -----------------
+        rejected_position = None
+        if rejected_player and rejected_player.get("position"):
+            rejected_position = rejected_player["position"]
+
+        # ----------------- FETCH ALL PLAYERS -----------------
         cursor.execute("""
             SELECT 
                 u_id AS id,
                 u_name AS name,
                 player_position AS position,
-                COALESCE(skill_level, 0.5) AS skill
+                COALESCE(skill_level, 0.5) AS skill,
+                COALESCE(avail_morning, 1) AS avail_morning,
+                COALESCE(avail_afternoon, 1) AS avail_afternoon,
+                COALESCE(avail_evening, 1) AS avail_evening,
+                u_location AS location
             FROM users
             WHERE u_role = 'player'
         """)
-        players = cursor.fetchall()
+        players = cursor.fetchall() or []
 
-        # ---------- If no rejected player, fallback to normal recommendation ----------
-        if not rejected_player:
-            if not team_pref:
-                random.shuffle(players)
-                return players[:limit]
+        # ----------------- FILTER BY SAME POSITION -----------------
+        if rejected_position:
+            players = [p for p in players if p.get("position") == rejected_position]
 
-            team_vec = np.array(team_pref)
-            scored_players = []
+        # ----------------- EXCLUDE PLAYERS ALREADY INVITED FOR THIS BOOKING -----------------
+        cursor.execute("""
+            SELECT player_u_id
+            FROM player_invitations
+            WHERE b_id = %s
+        """, (booking_id,))
+        invited_players = {r["player_u_id"] for r in cursor.fetchall()}
 
-            for p in players:
+        players = [p for p in players if p["id"] not in invited_players]
+
+        # ----------------- COLLABORATIVE FILTERING -----------------
+        cursor.execute("""
+            SELECT b.u_id AS team_id, pi.player_u_id AS player_id
+            FROM player_invitations pi
+            JOIN bookings b ON pi.b_id = b.b_id
+            WHERE pi.invitation_status='accepted'
+        """)
+        interactions = cursor.fetchall()
+
+        team_player_map = {}
+        for row in interactions:
+            tid = row["team_id"]
+            pid = row["player_id"]
+            team_player_map.setdefault(tid, set()).add(pid)
+
+        target_team_players = team_player_map.get(team_id, set())
+
+        # ----------------- SCORING -----------------
+        scored_players = []
+        for p in players:
+            try:
                 p_vec = np.array(encode_player(p["position"], float(p["skill"])))
-                pos_sim = cosine_similarity(team_vec[:4], p_vec[:4])
-                skill_sim = max(0, 1 - abs(team_vec[-1] - p_vec[-1]))
-                score = (pos_sim * 0.65) + (skill_sim * 0.35)
+
+                if team_pref:
+                    team_vec = np.array(team_pref)
+                    pos_sim = cosine_similarity(team_vec[:4], p_vec[:4])
+                    skill_sim = max(0, 1 - abs(team_vec[-1] - p_vec[-1]))
+                else:
+                    pos_sim = 0.5
+                    skill_sim = float(p["skill"])
+
+                avail_score = max(p["avail_morning"], p["avail_afternoon"], p["avail_evening"])
+                loc_score = 1 if team_location and p["location"] == team_location else 0.5
+
+                # Collaborative filtering score
+                cf_score = 0
+                for tid, pset in team_player_map.items():
+                    if tid == team_id:
+                        continue
+                    intersect = len(pset & target_team_players)
+                    union = len(pset | target_team_players)
+                    sim = intersect / union if union else 0
+                    if sim > 0 and p["id"] in pset:
+                        cf_score += sim
+
+                score = (
+                    pos_sim * 0.35 +
+                    skill_sim * 0.20 +
+                    avail_score * 0.10 +
+                    loc_score * 0.10 +
+                    cf_score * 0.25
+                )
+
                 p["score"] = round(score, 4)
                 scored_players.append(p)
 
-            scored_players.sort(key=lambda x: x["score"], reverse=True)
-            cursor.close()
-            conn.close()
-            return scored_players[:limit]
+            except Exception as e_inner:
+                print("REPLACEMENT PLAYER SCORE ERROR:", e_inner)
 
-        # ---------- Filter by rejected player's position ----------
-        position = rejected_player.get("position_needed") or rejected_player.get("position")
-        skill = float(rejected_player.get("skill") or 0.5)
-
-        # 1️⃣ Match same position
-        candidates = [p for p in players if p["position"].lower() == position.lower()]
-
-        # 2️⃣ Sort by closest skill
-        candidates.sort(key=lambda x: abs(float(x["skill"]) - skill))
-
-        # 3️⃣ If not enough candidates, fill with other positions
-        if len(candidates) < limit:
-            others = [p for p in players if p["position"].lower() != position.lower()]
-            others.sort(key=lambda x: abs(float(x["skill"]) - skill))
-            candidates += others
+        scored_players.sort(key=lambda x: x["score"], reverse=True)
+        top_replacements = scored_players[:limit]
 
         cursor.close()
         conn.close()
-        return candidates[:limit]
+        return top_replacements
 
     except Exception as e:
-        print("REPLACEMENT ERROR:", e)
+        print("REPLACEMENT PLAYER ERROR:", e)
         return []
-
+    
 # ================= DATABASE CONNECTION =================
 def get_db_connection():
     return mysql.connector.connect(
@@ -577,7 +664,7 @@ def recommend_players(team_id):
         """, (team_id,))
         needed_positions = [r["position_needed"] for r in cursor.fetchall()]
 
-        # Fetch players
+        # Fetch all players
         cursor.execute("""
             SELECT 
                 u_id AS id,
@@ -598,6 +685,46 @@ def recommend_players(team_id):
             filtered = [p for p in players if p[f"avail_{booking_period}"] == 1]
             if filtered:
                 players = filtered
+
+        # ---------------- COLLABORATIVE FILTERING ----------------
+        # Build team-player interaction: teams -> accepted players
+        cursor.execute("""
+            SELECT b.u_id AS team_id, pi.player_u_id AS player_id
+            FROM player_invitations pi
+            JOIN bookings b ON pi.b_id = b.b_id
+            WHERE pi.invitation_status='accepted'
+        """)
+        interactions = cursor.fetchall()
+
+        team_player_map = {}
+        for row in interactions:
+            tid = row["team_id"]
+            pid = row["player_id"]
+            team_player_map.setdefault(tid, set()).add(pid)
+
+        target_team_players = team_player_map.get(team_id, set())
+
+        # Compute similarity with other teams (Jaccard)
+        team_sim = {}
+        for tid, pset in team_player_map.items():
+            if tid == team_id:
+                continue
+            intersect = len(pset & target_team_players)
+            union = len(pset | target_team_players)
+            team_sim[tid] = intersect / union if union else 0
+
+        # Aggregate recommendations from similar teams
+        cf_scores = {}
+        for tid, sim in team_sim.items():
+            if sim <= 0:
+                continue
+            for pid in team_player_map[tid]:
+                if pid not in target_team_players:
+                    cf_scores[pid] = cf_scores.get(pid, 0) + sim
+
+        # Map collaborative scores to players
+        for p in players:
+            p["cf_score"] = cf_scores.get(p["id"], 0)
 
         scored_players = []
 
@@ -631,13 +758,14 @@ def recommend_players(team_id):
                 if needed_positions and p["position"] in needed_positions:
                     position_bonus = 0.25
 
-                # Final weighted score
+                # Final weighted score (add CF score with 20% weight)
                 score = (
-                    pos_sim * 0.45 +
-                    skill_sim * 0.25 +
+                    pos_sim * 0.35 +
+                    skill_sim * 0.20 +
                     avail_score * 0.10 +
                     loc_score * 0.10 +
-                    position_bonus
+                    position_bonus +
+                    p["cf_score"] * 0.25
                 )
 
                 p["score"] = round(score, 4)
@@ -646,7 +774,7 @@ def recommend_players(team_id):
             except Exception as e_inner:
                 print("PLAYER SCORE ERROR:", e_inner)
 
-        # Sort players by score
+        # Sort players by final score
         scored_players.sort(key=lambda x: x["score"], reverse=True)
 
         top_5 = scored_players[:5]
@@ -711,21 +839,22 @@ def get_player_invitations(player_id):
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
+        now = datetime.now()
 
-        # ================= AUTO EXPIRE PENDING =================
+        # ================= AUTO EXPIRE PENDING FOR CURRENT PLAYER ONLY =================
         cursor.execute("""
             SELECT pi.pi_id, b.b_date, b.start_time
             FROM player_invitations pi
             JOIN bookings b ON pi.b_id = b.b_id
             WHERE pi.invitation_status = 'pending'
-        """)
+              AND pi.player_u_id = %s
+        """, (player_id,))
 
         pending = cursor.fetchall()
-        now = datetime.now()
 
         for inv in pending:
             start = str(inv["start_time"])
-            if len(start) == 5:
+            if len(start) == 5:  # e.g., "09:30" -> "09:30:00"
                 start += ":00"
 
             match_dt = datetime.strptime(
@@ -763,6 +892,7 @@ def get_player_invitations(player_id):
 
         invitations = cursor.fetchall()
 
+        # Convert datetime.time to string
         for inv in invitations:
             inv["start_time"] = str(inv["start_time"])
             inv["end_time"] = str(inv["end_time"])
@@ -789,127 +919,70 @@ def update_invitation_status(pi_id):
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
 
-        # ================= FETCH INVITATION =================
         cursor.execute("""
             SELECT invitation_status, b_id, player_u_id, position_needed
             FROM player_invitations
-            WHERE pi_id=%s
+            WHERE pi_id = %s
         """, (pi_id,))
-        row = cursor.fetchone()
+        inv = cursor.fetchone()
 
-        if not row:
+        if not inv:
             cursor.close()
             conn.close()
             return jsonify({"message": "Invitation not found"}), 404
 
-        if row["invitation_status"] == "expired":
+        if inv["invitation_status"] == "expired":
             cursor.close()
             conn.close()
             return jsonify({"message": "Invitation already expired"}), 400
 
-        # ================= UPDATE STATUS =================
         cursor.execute(
-            "UPDATE player_invitations SET invitation_status=%s WHERE pi_id=%s",
+            "UPDATE player_invitations SET invitation_status = %s WHERE pi_id = %s",
             (status, pi_id)
         )
         conn.commit()
 
-        booking_id = row["b_id"]
+        booking_id = inv["b_id"]
+        player_id = inv["player_u_id"]
 
-        # ================= GET TEAM =================
-        cursor.execute("SELECT u_id FROM bookings WHERE b_id=%s", (booking_id,))
+        cursor.execute("SELECT u_id FROM bookings WHERE b_id = %s", (booking_id,))
         team = cursor.fetchone()
         team_id = team["u_id"] if team else None
 
+        cursor.execute("""
+            SELECT player_position AS position, skill_level AS skill
+            FROM users
+            WHERE u_id = %s
+        """, (player_id,))
+        player_details = cursor.fetchone() or {"position": None, "skill": None}
+
         # ================= HANDLE ACCEPT =================
         if team_id and status == "accepted":
-            message = f"Player {row['player_u_id']} accepted your invitation"
-
-            # 🔥 UPDATE TEAM PREFERENCE (VERY IMPORTANT)
-            cursor.execute("""
-                SELECT player_position AS position, skill_level AS skill
-                FROM users
-                WHERE u_id = %s
-            """, (row["player_u_id"],))
-            accepted_player = cursor.fetchone()
-
-            if accepted_player:
-                update_team_preference(team_id, accepted_player)
-
+            message = f"Player {player_id} accepted your invitation"
+            update_team_preference(team_id, player_details)
             create_notification(team_id, booking_id, message)
 
         # ================= HANDLE REJECT =================
         if team_id and status == "rejected":
-            message = f"Player {row['player_u_id']} rejected your invitation"
-
-            # 🔥 FETCH REJECTED PLAYER DETAILS
-            cursor.execute("""
-                SELECT player_position AS position, skill_level AS skill
-                FROM users
-                WHERE u_id = %s
-            """, (row["player_u_id"],))
-            rejected_player = cursor.fetchone()
-
-            # 🔥 USE SMART REPLACEMENT (BASED ON POSITION + SKILL)
+            message = f"Player {player_id} rejected your invitation"
             replacements = get_replacement_players(
                 team_id,
-                rejected_player=rejected_player,
+                booking_id,
+                rejected_player=player_details,
                 limit=3
             )
 
-            create_notification(
-                team_id,
-                booking_id,
-                message,
-                {"replacements": replacements}
-            )
+            create_notification(team_id, booking_id, message, {"replacements": replacements})
 
         cursor.close()
         conn.close()
 
-        return jsonify({"message": "Status updated"}), 200
+        return jsonify({"message": f"Invitation {status} successfully"}), 200
 
     except Exception as e:
         print("INVITATION STATUS ERROR:", e)
-        return jsonify({"message": "Failed to update status"}), 500
-# ================= PLAYER MATCH HISTORY =================
-@app.route("/api/player-history/<int:player_id>", methods=["GET"])
-def player_match_history(player_id):
-    try:
-        conn = get_db_connection()
-        cursor = conn.cursor(dictionary=True)
-
-        cursor.execute("""
-            SELECT
-                b.b_id AS id,
-                b.b_date,
-                b.start_time,
-                b.end_time,
-                u.u_name AS team_name,
-                pi.position_needed,
-                b.status
-            FROM player_invitations pi
-            JOIN bookings b ON pi.b_id = b.b_id
-            JOIN users u ON b.u_id = u.u_id
-            WHERE pi.player_u_id = %s
-              AND pi.invitation_status = 'accepted'
-            ORDER BY b.b_date DESC, b.start_time DESC
-        """, (player_id,))
-
-        history = cursor.fetchall()
-
-        for h in history:
-            h["start_time"] = str(h["start_time"])
-            h["end_time"] = str(h["end_time"])
-
-        cursor.close()
-        conn.close()
-
-        return jsonify(history), 200
-
-    except Exception as e:
-        print("PLAYER HISTORY ERROR:", e)
-        return jsonify([]), 500
+        return jsonify({"message": "Failed to update invitation status"}), 500
+    
 # ================= GET USER PROFILE =================
 @app.route("/api/users/<int:user_id>", methods=["GET"])
 def get_user_profile(user_id):
@@ -1001,6 +1074,47 @@ def get_notifications():
     conn.close()
 
     return jsonify(notes)
+
+@app.route("/api/invite-replacement", methods=["POST"])
+def invite_replacement():
+    try:
+        data = request.get_json()
+        player_id = data.get("player_id")
+        booking_id = data.get("b_id")
+        position = data.get("position")
+
+        if not all([player_id, booking_id, position]):
+            return jsonify({"message": "Missing required data"}), 400
+
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        # Check if player already has an invitation
+        cursor.execute("""
+            SELECT * FROM player_invitations
+            WHERE player_u_id=%s AND b_id=%s
+        """, (player_id, booking_id))
+        if cursor.fetchone():
+            cursor.close()
+            conn.close()
+            return jsonify({"message": "Player already invited"}), 400
+
+        # Create new invitation
+        cursor.execute("""
+            INSERT INTO player_invitations
+            (player_u_id, b_id, position_needed, invitation_status)
+            VALUES (%s, %s, %s, 'pending')
+        """, (player_id, booking_id, position))
+        conn.commit()
+
+        cursor.close()
+        conn.close()
+
+        return jsonify({"message": "Invitation sent successfully"}), 201
+
+    except Exception as e:
+        print("INVITE REPLACEMENT ERROR:", e)
+        return jsonify({"message": "Failed to invite player"}), 500
 
 # ================= RUN SERVER =================
 if __name__ == "__main__":

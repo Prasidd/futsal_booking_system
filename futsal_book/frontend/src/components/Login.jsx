@@ -73,7 +73,7 @@ const Login = ({ setUser, setIsAuth }) => {
             <div className="card-body p-4 p-md-5">
               <div className="text-center mb-4">
                 <i className="bi bi-dribbble text-primary fs-1"></i>
-                <h2 className="mt-2 fw-bold">FutsalBook</h2>
+                <h2 className="mt-2 fw-bold">FPRS</h2>
                 <p className="text-muted">Login to your account</p>
               </div>
 
