@@ -260,7 +260,7 @@ useEffect(() => {
                   <th>Date</th>
                   <th>Time</th>
                   <th>Team</th>
-                  <th>Position</th>
+                  
                   <th>Status</th>
                 </tr>
               </thead>
@@ -272,11 +272,7 @@ useEffect(() => {
                       {match.start_time} - {match.end_time}
                     </td>
                     <td>{match.team_name}</td>
-                    <td>
-                      <span className="badge bg-primary">
-                        {match.position_needed}
-                      </span>
-                    </td>
+                    
                     <td>
                       <span
                         className={`badge ${
