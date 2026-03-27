@@ -58,25 +58,19 @@ const BookingHistory = () => {
 
   // ================= FETCH REPLACEMENTS =================
   const fetchReplacements = async (booking) => {
-    try {
-      const res = await axios.get(
-        `http://localhost:5001/api/recommendations/${u_id}`,
-        {
-          params: {
-            b_date: booking.b_date,
-            start_time: booking.start_time,
-          },
-        }
-      );
+  try {
+    const res = await axios.get(
+      `http://localhost:5001/api/replacements/${booking.b_id}`
+    );
 
-      setReplacements((prev) => ({
-        ...prev,
-        [booking.b_id]: res.data.slice(0, 3),
-      }));
-    } catch (err) {
-      console.error("Replacement fetch error:", err);
-    }
-  };
+    setReplacements((prev) => ({
+      ...prev,
+      [booking.b_id]: res.data,
+    }));
+  } catch (err) {
+    console.error("Replacement fetch error:", err);
+  }
+};
 
   // ================= INVITE REPLACEMENT =================
   const handleInvite = async (booking, player) => {

@@ -1,23 +1,32 @@
 // components/UserProfile.jsx
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
+import axios from "axios";
 
 const UserProfile = () => {
   const [activeTab, setActiveTab] = useState("profile");
   const [isEditing, setIsEditing] = useState(false);
+  const [userData, setUserData] = useState({});
+  const [formData, setFormData] = useState({});
 
-  const userData = {
-    name: "John Doe",
-    email: "john.doe@example.com",
-    phone: "+977 9841XXXXXX",
-    userType: "Team Manager",
-    location: "Lalitpur",
-    joinDate: "January 2024",
-    totalBookings: 12,
-    playerBookings: 8,
-    rating: 4.8,
+  // Fetch user data from backend
+  useEffect(() => {
+    fetchUser();
+  }, []);
+
+  const fetchUser = async () => {
+    try {
+      const res = await axios.get("http://localhost:5000/api/user/profile", {
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem("token")}`,
+        },
+      });
+
+      setUserData(res.data);
+      setFormData(res.data);
+    } catch (err) {
+      console.error("Error fetching user:", err);
+    }
   };
-
-  const [formData, setFormData] = useState(userData);
 
   const handleInputChange = (e) => {
     const { name, value } = e.target;
@@ -27,10 +36,26 @@ const UserProfile = () => {
     });
   };
 
-  const handleSave = () => {
-    console.log("Saved:", formData);
-    setIsEditing(false);
-    // Here you would typically make an API call
+  // Update profile
+  const handleSave = async () => {
+    try {
+      const res = await axios.put(
+        "http://localhost:5000/api/user/update",
+        formData,
+        {
+          headers: {
+            Authorization: `Bearer ${localStorage.getItem("token")}`,
+          },
+        }
+      );
+
+      setUserData(res.data);
+      setIsEditing(false);
+      alert("Profile updated successfully");
+    } catch (err) {
+      console.error(err);
+      alert("Error updating profile");
+    }
   };
 
   return (
@@ -47,13 +72,15 @@ const UserProfile = () => {
                 >
                   <i className="bi bi-person fs-1 text-white"></i>
                 </div>
-                <h4 className="mb-1">{userData.name}</h4>
-                <p className="text-muted">{userData.userType}</p>
+                <h4 className="mb-1">{userData?.name}</h4>
+                <p className="text-muted">{userData?.userType}</p>
                 <div className="d-flex justify-content-center gap-2 mb-3">
-                  <span className="badge bg-primary">{userData.location}</span>
+                  <span className="badge bg-primary">
+                    {userData?.location}
+                  </span>
                   <span className="badge bg-success">
                     <i className="bi bi-star-fill me-1"></i>
-                    {userData.rating}
+                    {userData?.rating || "4.5"}
                   </span>
                 </div>
               </div>
@@ -61,19 +88,23 @@ const UserProfile = () => {
               <div className="list-group list-group-flush">
                 <div className="list-group-item d-flex justify-content-between">
                   <span>Email</span>
-                  <span className="text-muted">{userData.email}</span>
+                  <span className="text-muted">{userData?.email}</span>
                 </div>
                 <div className="list-group-item d-flex justify-content-between">
                   <span>Phone</span>
-                  <span className="text-muted">{userData.phone}</span>
+                  <span className="text-muted">{userData?.phone}</span>
                 </div>
                 <div className="list-group-item d-flex justify-content-between">
                   <span>Member Since</span>
-                  <span className="text-muted">{userData.joinDate}</span>
+                  <span className="text-muted">
+                    {userData?.joinDate || "2024"}
+                  </span>
                 </div>
                 <div className="list-group-item d-flex justify-content-between">
                   <span>Total Bookings</span>
-                  <span className="text-muted">{userData.totalBookings}</span>
+                  <span className="text-muted">
+                    {userData?.totalBookings || 0}
+                  </span>
                 </div>
               </div>
             </div>
@@ -103,16 +134,6 @@ const UserProfile = () => {
                     onClick={() => setActiveTab("security")}
                   >
                     Security
-                  </button>
-                </li>
-                <li className="nav-item">
-                  <button
-                    className={`nav-link ${
-                      activeTab === "preferences" ? "active" : ""
-                    }`}
-                    onClick={() => setActiveTab("preferences")}
-                  >
-                    Preferences
                   </button>
                 </li>
                 <li className="nav-item">
@@ -150,7 +171,7 @@ const UserProfile = () => {
                           type="text"
                           className="form-control"
                           name="name"
-                          value={formData.name}
+                          value={formData?.name || ""}
                           onChange={handleInputChange}
                           disabled={!isEditing}
                         />
@@ -161,7 +182,7 @@ const UserProfile = () => {
                           type="email"
                           className="form-control"
                           name="email"
-                          value={formData.email}
+                          value={formData?.email || ""}
                           onChange={handleInputChange}
                           disabled={!isEditing}
                         />
@@ -175,7 +196,7 @@ const UserProfile = () => {
                           type="tel"
                           className="form-control"
                           name="phone"
-                          value={formData.phone}
+                          value={formData?.phone || ""}
                           onChange={handleInputChange}
                           disabled={!isEditing}
                         />
@@ -185,7 +206,7 @@ const UserProfile = () => {
                         <select
                           className="form-select"
                           name="location"
-                          value={formData.location}
+                          value={formData?.location || ""}
                           onChange={handleInputChange}
                           disabled={!isEditing}
                         >
@@ -202,7 +223,7 @@ const UserProfile = () => {
                         <select
                           className="form-select"
                           name="userType"
-                          value={formData.userType}
+                          value={formData?.userType || ""}
                           onChange={handleInputChange}
                           disabled={!isEditing}
                         >
@@ -260,52 +281,10 @@ const UserProfile = () => {
                         <input type="password" className="form-control" />
                       </div>
                     </div>
-                    <button className="btn btn-primary">Update Password</button>
+                    <button className="btn btn-primary">
+                      Update Password
+                    </button>
                   </div>
-                </div>
-              )}
-
-              {/* Preferences Tab */}
-              {activeTab === "preferences" && (
-                <div>
-                  <h5 className="mb-4">Preferences</h5>
-                  <div className="mb-4">
-                    <h6>Default Booking Preferences</h6>
-                    <div className="form-check mb-2">
-                      <input
-                        className="form-check-input"
-                        type="checkbox"
-                        id="playerRecommendations"
-                      />
-                      <label
-                        className="form-check-label"
-                        htmlFor="playerRecommendations"
-                      >
-                        Always show player recommendations
-                      </label>
-                    </div>
-                    <div className="form-check mb-2">
-                      <input
-                        className="form-check-input"
-                        type="checkbox"
-                        id="autoConfirm"
-                      />
-                      <label className="form-check-label" htmlFor="autoConfirm">
-                        Auto-confirm bookings after player selection
-                      </label>
-                    </div>
-                    <div className="form-check mb-2">
-                      <input
-                        className="form-check-input"
-                        type="checkbox"
-                        id="savePayment"
-                      />
-                      <label className="form-check-label" htmlFor="savePayment">
-                        Save payment methods for faster checkout
-                      </label>
-                    </div>
-                  </div>
-                  <button className="btn btn-primary">Save Preferences</button>
                 </div>
               )}
 
@@ -313,45 +292,33 @@ const UserProfile = () => {
               {activeTab === "notifications" && (
                 <div>
                   <h5 className="mb-4">Notification Settings</h5>
-                  <div className="mb-4">
-                    <h6>Email Notifications</h6>
-                    <div className="form-check mb-2">
-                      <input
-                        className="form-check-input"
-                        type="checkbox"
-                        id="emailBooking"
-                        defaultChecked
-                      />
-                      <label
-                        className="form-check-label"
-                        htmlFor="emailBooking"
-                      >
-                        Booking confirmations & updates
-                      </label>
-                    </div>
-                    <div className="form-check mb-2">
-                      <input
-                        className="form-check-input"
-                        type="checkbox"
-                        id="emailPlayer"
-                        defaultChecked
-                      />
-                      <label className="form-check-label" htmlFor="emailPlayer">
-                        Player responses to invitations
-                      </label>
-                    </div>
-                    <div className="form-check mb-2">
-                      <input
-                        className="form-check-input"
-                        type="checkbox"
-                        id="emailPromo"
-                      />
-                      <label className="form-check-label" htmlFor="emailPromo">
-                        Promotional offers and updates
-                      </label>
-                    </div>
+                  <div className="form-check mb-2">
+                    <input
+                      className="form-check-input"
+                      type="checkbox"
+                      defaultChecked
+                    />
+                    <label className="form-check-label">
+                      Booking confirmations & updates
+                    </label>
                   </div>
-                  <button className="btn btn-primary">
+                  <div className="form-check mb-2">
+                    <input
+                      className="form-check-input"
+                      type="checkbox"
+                      defaultChecked
+                    />
+                    <label className="form-check-label">
+                      Player responses to invitations
+                    </label>
+                  </div>
+                  <div className="form-check mb-2">
+                    <input className="form-check-input" type="checkbox" />
+                    <label className="form-check-label">
+                      Promotional offers and updates
+                    </label>
+                  </div>
+                  <button className="btn btn-primary mt-3">
                     Save Notification Settings
                   </button>
                 </div>

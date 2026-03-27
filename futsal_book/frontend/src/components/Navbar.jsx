@@ -16,7 +16,7 @@ const Navbar = ({ onLogout }) => {
     { path: "/", label: "Home", icon: "bi-house-door" },
     { path: "/team/booking", label: "Booking", icon: "bi-calendar-plus" },
     { path: "/team/history", label: "History", icon: "bi-clock-history" },
-    { path: "/team/profile", label: "Profile", icon: "bi-person-circle" },
+   ,
   ];
 
   // ================= FETCH TEAM NOTIFICATIONS =================

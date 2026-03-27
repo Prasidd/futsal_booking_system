@@ -205,19 +205,124 @@ def cosine_similarity(a, b):
     b = np.array(b)
     return float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-8))
 
+# ================= UPDATED PREFERENCE HELPERS =================
+
 def get_team_pref(team_id):
+    """
+    Returns per-position skill preference derived live from accepted invitations.
+    e.g. {"goalkeeper": 0.85, "midfielder": 0.5, "striker": 0.75}
+    """
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-    cursor.execute(
-        "SELECT pref_vector FROM team_preferences WHERE team_id = %s",
-        (team_id,)
-    )
-    row = cursor.fetchone()
+    cursor.execute("""
+        SELECT 
+            u.player_position AS position, 
+            AVG(COALESCE(u.skill_level, 0.5)) AS avg_skill,
+            COUNT(*) AS times_booked
+        FROM player_invitations pi
+        JOIN bookings b ON pi.b_id = b.b_id
+        JOIN users u ON pi.player_u_id = u.u_id
+        WHERE b.u_id = %s
+          AND pi.invitation_status = 'accepted'
+          AND u.player_position IS NOT NULL
+        GROUP BY u.player_position
+    """, (team_id,))
+    rows = cursor.fetchall()
     cursor.close()
     conn.close()
-    if row and row["pref_vector"]:
-        return json.loads(row["pref_vector"])
-    return None
+
+    return {
+        r["position"]: {
+            "avg_skill": float(r["avg_skill"] or 0.5),
+            "times_booked": int(r["times_booked"])
+        }
+        for r in rows
+    }
+
+
+def update_team_preference(team_id, player):
+    # Now computed live from DB — no-op kept for compatibility
+    pass
+
+
+def save_team_pref(team_id, vector):
+    # No longer needed — no-op kept for compatibility
+    pass
+
+
+def compute_player_score(p, team_pref, team_location, booking_period, needed_positions, team_player_map, target_team_players, team_id):
+    """
+    Unified scoring function used by both recommend_players and get_replacement_players.
+    Scores a single player against team preferences.
+    """
+    player_pos   = p.get("position", "")
+    player_skill = float(p.get("skill", 0.5))
+
+    # ---- Position + Skill score ----
+    if team_pref and player_pos in team_pref:
+        preferred_skill = team_pref[player_pos]["avg_skill"]
+        times_booked    = team_pref[player_pos]["times_booked"]
+
+        # Exact position match
+        pos_sim = 1.0
+
+        # Skill similarity: closer to preferred skill = higher score
+        skill_sim = max(0, 1 - abs(preferred_skill - player_skill))
+
+        # Loyalty bonus: player previously accepted for this position
+        loyalty_bonus = min(times_booked * 0.05, 0.20)  # max 0.20
+
+    elif team_pref and player_pos not in team_pref:
+        # Team has history but not for this position
+        pos_sim       = 0.5
+        skill_sim     = player_skill
+        loyalty_bonus = 0.0
+
+    else:
+        # No history at all — neutral scoring
+        pos_sim       = 0.5
+        skill_sim     = player_skill
+        loyalty_bonus = 0.0
+
+    # ---- Availability score ----
+    if booking_period:
+        avail_score = float(p.get(f"avail_{booking_period}", 1))
+    else:
+        avail_score = max(
+            float(p.get("avail_morning", 1)),
+            float(p.get("avail_afternoon", 1)),
+            float(p.get("avail_evening", 1))
+        )
+
+    # ---- Location score ----
+    loc_score = 1.0 if team_location and p.get("location") == team_location else 0.5
+
+    # ---- Position needed bonus ----
+    position_bonus = 0.15 if needed_positions and player_pos in needed_positions else 0.0
+
+    # ---- Collaborative filtering score ----
+    cf_score = 0.0
+    for tid, pset in team_player_map.items():
+        if tid == team_id:
+            continue
+        intersect = len(pset & target_team_players)
+        union     = len(pset | target_team_players)
+        sim       = intersect / union if union else 0
+        if sim > 0 and p["id"] in pset:
+            cf_score += sim
+
+    # ---- Final weighted score ----
+    score = (
+        pos_sim       * 0.30 +
+        skill_sim     * 0.25 +
+        avail_score   * 0.10 +
+        loc_score     * 0.10 +
+        position_bonus       +
+        loyalty_bonus        +
+        cf_score      * 0.15
+    )
+
+    return round(score, 4)
 
 def save_team_pref(team_id, vector):
     conn = get_db_connection()
@@ -1115,6 +1220,77 @@ def invite_replacement():
     except Exception as e:
         print("INVITE REPLACEMENT ERROR:", e)
         return jsonify({"message": "Failed to invite player"}), 500
+    
+# ================= PLAYER MATCH HISTORY =================
+@app.route("/api/player-history/<int:player_id>", methods=["GET"])
+def get_player_history(player_id):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute("""
+            SELECT 
+                b.b_id AS id,
+                b.b_date,
+                b.start_time,
+                b.end_time,
+                b.status,
+                u.u_name AS team_name,
+                pi.position_needed
+            FROM player_invitations pi
+            JOIN bookings b ON pi.b_id = b.b_id
+            JOIN users u ON b.u_id = u.u_id
+            WHERE pi.player_u_id = %s
+              AND pi.invitation_status = 'accepted'
+              AND b.status = 'completed'
+            ORDER BY b.b_date DESC, b.start_time DESC
+        """, (player_id,))
+
+        history = cursor.fetchall()
+
+        # Convert time to string
+        for h in history:
+            h["start_time"] = str(h["start_time"])
+            h["end_time"] = str(h["end_time"])
+
+        cursor.close()
+        conn.close()
+
+        return jsonify(history), 200
+
+    except Exception as e:
+        print("PLAYER HISTORY ERROR:", e)
+        return jsonify([]), 500
+
+@app.route("/api/replacements/<int:booking_id>", methods=["GET"])
+def get_replacements_for_booking(booking_id):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute("""
+            SELECT data
+            FROM notifications
+            WHERE booking_id = %s
+            AND data IS NOT NULL
+            ORDER BY created_at DESC
+            LIMIT 1
+        """, (booking_id,))
+
+        row = cursor.fetchone()
+
+        cursor.close()
+        conn.close()
+
+        if row and row["data"]:
+            data = json.loads(row["data"])
+            return jsonify(data.get("replacements", []))
+
+        return jsonify([])
+
+    except Exception as e:
+        print("GET REPLACEMENTS ERROR:", e)
+        return jsonify([])
 
 # ================= RUN SERVER =================
 if __name__ == "__main__":
