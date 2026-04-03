@@ -22,7 +22,6 @@ const Register = () => {
 
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
-  const [agreeToTerms, setAgreeToTerms] = useState(false);
   const [successMessage, setSuccessMessage] = useState("");
 
   const locations = ["Lalitpur", "Kathmandu", "Bhaktapur"];
@@ -38,7 +37,6 @@ const Register = () => {
     if (errors[e.target.name]) setErrors({ ...errors, [e.target.name]: "" });
   };
 
-  // Step 1 validation (basic info)
   const validateStep1 = () => {
     const newErrors = {};
     if (!formData.name.trim()) newErrors.name = "Name is required";
@@ -50,16 +48,12 @@ const Register = () => {
       newErrors.password = "Password must be at least 6 characters";
     if (formData.password !== formData.confirmPassword)
       newErrors.confirmPassword = "Passwords do not match";
-    if (!formData.contact.trim())
-      newErrors.contact = "Contact number is required";
-    if (!agreeToTerms)
-      newErrors.terms = "You must agree to the Terms & Conditions";
+    if (!formData.contact.trim()) newErrors.contact = "Contact number is required";
 
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
 
-  // Step 2 validation (player profile)
   const validateStep2 = () => {
     const newErrors = {};
     if (!formData.position) newErrors.position = "Position is required";
@@ -82,9 +76,7 @@ const Register = () => {
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
 
-    // Step 2 validation for player
-    if (formData.userType === "player" && step === 2 && !validateStep2())
-      return;
+    if (formData.userType === "player" && step === 2 && !validateStep2()) return;
     if (!validateStep1()) return;
 
     setLoading(true);
@@ -98,27 +90,32 @@ const Register = () => {
         u_contact: formData.contact,
         u_role: formData.userType,
         u_location: formData.location,
-        ...(formData.userType === "player" && {
-          player_position: formData.position,
-          skill_level: formData.skillLevel,
-          avail_morning: formData.avail_morning ? 1 : 0,
-          avail_afternoon: formData.avail_afternoon ? 1 : 0,
-          avail_evening: formData.avail_evening ? 1 : 0,
-        }),
       };
 
-      let data = {};
+      if (formData.userType === "player") {
+        payload.player_position = formData.position || "midfielder";
+        payload.skill_level = formData.skillLevel || 0.5;
+        payload.avail_morning = formData.avail_morning ? 1 : 0;
+        payload.avail_afternoon = formData.avail_afternoon ? 1 : 0;
+        payload.avail_evening = formData.avail_evening ? 1 : 0;
+      }
+
+      console.log("Payload sent:", payload);
+
       const response = await fetch("http://127.0.0.1:5001/api/users/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
 
+      let data = {};
       try {
         data = await response.json();
       } catch (err) {
         console.error("Invalid JSON response", err);
       }
+
+      console.log("Response from backend:", data);
 
       if (!response.ok) throw new Error(data.message || "Registration failed");
 
@@ -158,18 +155,14 @@ const Register = () => {
         <div className="d-flex gap-2">
           <button
             type="button"
-            className={`btn w-50 ${
-              formData.userType === "team" ? "btn-primary" : "btn-outline-primary"
-            }`}
+            className={`btn w-50 ${formData.userType === "team" ? "btn-primary" : "btn-outline-primary"}`}
             onClick={() => setFormData({ ...formData, userType: "team" })}
           >
             Team
           </button>
           <button
             type="button"
-            className={`btn w-50 ${
-              formData.userType === "player" ? "btn-primary" : "btn-outline-primary"
-            }`}
+            className={`btn w-50 ${formData.userType === "player" ? "btn-primary" : "btn-outline-primary"}`}
             onClick={() => setFormData({ ...formData, userType: "player" })}
           >
             Player
@@ -257,9 +250,6 @@ const Register = () => {
         {errors.contact && <div className="invalid-feedback">{errors.contact}</div>}
       </div>
 
-    
-
-      {/* Success */}
       {successMessage && (
         <div className={`alert ${successMessage.includes("✅") ? "alert-success" : "alert-warning"} mb-3`}>
           {successMessage}
@@ -373,7 +363,6 @@ const Register = () => {
             <div className="card-body p-4 p-md-5">
               <div className="text-center mb-4">
                 <h2 className="mt-2 fw-bold">FutsalBook</h2>
-              
               </div>
 
               <form onSubmit={(e) => e.preventDefault()}>

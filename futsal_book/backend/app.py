@@ -1280,6 +1280,41 @@ def admin_summary():
         return jsonify({}), 500
 
 
+# ================= ADMIN: GET ALL BOOKINGS =================
+@app.route("/api/admin/bookings", methods=["GET"])
+def admin_get_bookings():
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute("""
+            SELECT
+                b.b_id,
+                u.u_name AS team_name,
+                b.b_date,
+                b.start_time,
+                b.end_time,
+                b.status
+            FROM bookings b
+            JOIN users u ON b.u_id = u.u_id
+            ORDER BY b.b_date DESC, b.start_time DESC
+        """)
+
+        bookings = cursor.fetchall()
+
+        for b in bookings:
+            b["start_time"] = str(b["start_time"])
+            b["end_time"] = str(b["end_time"])
+
+        cursor.close()
+        conn.close()
+
+        return jsonify(bookings), 200
+
+    except Exception as e:
+        print("ADMIN BOOKINGS ERROR:", e)
+        return jsonify([]), 500
+
 # ================= RUN SERVER =================
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5001, debug=True)
