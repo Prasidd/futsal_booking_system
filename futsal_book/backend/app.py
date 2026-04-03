@@ -1185,6 +1185,101 @@ def get_player_history(player_id):
         print("PLAYER HISTORY ERROR:", e)
         return jsonify({"message": "Server error"}), 500
 
+# ================= ADMIN: GET ALL USERS =================
+@app.route("/api/users", methods=["GET"])
+def admin_get_users():
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute("""
+            SELECT 
+                u_id AS id,
+                u_name AS name,
+                u_email AS email,
+                u_role AS role,
+                u_location AS location
+            FROM users
+            ORDER BY u_id DESC
+        """)
+
+        users = cursor.fetchall()
+
+        cursor.close()
+        conn.close()
+
+        return jsonify(users), 200
+
+    except Exception as e:
+        print("ADMIN USERS ERROR:", e)
+        return jsonify([]), 500
+    
+# ================= ADMIN: GET ALL TEAMS =================
+@app.route("/api/teams", methods=["GET"])
+def admin_get_teams():
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute("""
+            SELECT 
+                u.u_id AS id,
+                u.u_name AS team_name,
+                u.u_contact AS contact,
+                u.u_location AS location,
+                COUNT(pi.player_u_id) AS players
+            FROM users u
+            LEFT JOIN bookings b ON b.u_id = u.u_id
+            LEFT JOIN player_invitations pi ON pi.b_id = b.b_id
+            WHERE u.u_role = 'team'
+            GROUP BY u.u_id
+            ORDER BY u.u_id DESC
+        """)
+
+        teams = cursor.fetchall()
+
+        cursor.close()
+        conn.close()
+
+        return jsonify(teams), 200
+
+    except Exception as e:
+        print("ADMIN TEAMS ERROR:", e)
+        return jsonify([]), 500
+
+# ================= ADMIN SUMMARY =================
+@app.route("/api/admin/summary", methods=["GET"])
+def admin_summary():
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        # Total bookings
+        cursor.execute("SELECT COUNT(*) AS total FROM bookings")
+        total_bookings = cursor.fetchone()["total"]
+
+        # Total teams
+        cursor.execute("SELECT COUNT(*) AS total FROM users WHERE u_role='team'")
+        total_teams = cursor.fetchone()["total"]
+
+        # Total players
+        cursor.execute("SELECT COUNT(*) AS total FROM users WHERE u_role='player'")
+        total_players = cursor.fetchone()["total"]
+
+        cursor.close()
+        conn.close()
+
+        return jsonify({
+            "total_bookings": total_bookings,
+            "total_teams": total_teams,
+            "total_players": total_players
+        }), 200
+
+    except Exception as e:
+        print("ADMIN SUMMARY ERROR:", e)
+        return jsonify({}), 500
+
+
 # ================= RUN SERVER =================
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5001, debug=True)

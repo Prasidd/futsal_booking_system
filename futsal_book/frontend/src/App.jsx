@@ -15,8 +15,8 @@ import PlayerNavbar from "./components/PlayerNavbar";
 import Footer from "./components/Footer";
 import PlayerSelectionPage from "./components/PlayerSelection";
 import Confirmation from "./components/Confirmation";
+import AdminDashboard from "./components/AdminDashboard";
 import TeamNotifications from "./components/TeamNotifications";
-
 
 function App() {
   const [user, setUser] = useState(() => {
@@ -91,6 +91,18 @@ function App() {
           }
         />
 
+        {/* Admin Routes */}
+        <Route
+          path="/admin/dashboard"
+          element={
+            isAuth && user && user.role === "admin" ? (
+              <AdminDashboard onLogout={handleLogout} />
+            ) : (
+              <Navigate to="/login" replace />
+            )
+          }
+        />
+
         {/* Player Selection Page */}
         <Route
           path="/player-selection"
@@ -120,7 +132,9 @@ function App() {
           path="/"
           element={
             isAuth && user ? (
-              user.role === "team" ? (
+              user.role === "admin" ? (
+                <Navigate to="/admin/dashboard" replace />
+              ) : user.role === "team" ? (
                 <Navigate to="/team/home" replace />
               ) : (
                 <Navigate to="/player/dashboard" replace />

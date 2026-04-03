@@ -257,17 +257,7 @@ const Register = () => {
         {errors.contact && <div className="invalid-feedback">{errors.contact}</div>}
       </div>
 
-      {/* Terms */}
-      <div className="form-check mb-4">
-        <input
-          type="checkbox"
-          className={`form-check-input ${errors.terms ? "is-invalid" : ""}`}
-          checked={agreeToTerms}
-          onChange={(e) => setAgreeToTerms(e.target.checked)}
-        />
-        <label className="form-check-label">I agree to the Terms & Conditions</label>
-        {errors.terms && <div className="invalid-feedback d-block">{errors.terms}</div>}
-      </div>
+    
 
       {/* Success */}
       {successMessage && (
@@ -383,9 +373,7 @@ const Register = () => {
             <div className="card-body p-4 p-md-5">
               <div className="text-center mb-4">
                 <h2 className="mt-2 fw-bold">FutsalBook</h2>
-                <p className="text-muted">
-                  Register as {formData.userType === "team" ? "Team" : "Player"}
-                </p>
+              
               </div>
 
               <form onSubmit={(e) => e.preventDefault()}>

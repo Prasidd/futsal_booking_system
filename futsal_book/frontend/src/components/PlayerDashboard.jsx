@@ -1,5 +1,5 @@
 // src/components/PlayerDashboard.jsx
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import axios from "axios";
 
 const PlayerDashboard = () => {
@@ -11,7 +11,7 @@ const PlayerDashboard = () => {
 
   // ================= Availability =================
   const [timeSlots, setTimeSlots] = useState({
-    morning: null, // null = not loaded yet
+    morning: null,
     afternoon: null,
     evening: null,
   });
@@ -19,76 +19,96 @@ const PlayerDashboard = () => {
     morning: false,
     afternoon: false,
     evening: false,
-  }); // track original DB state
+  });
 
   const [userProfile, setUserProfile] = useState({});
   const [availabilityChanged, setAvailabilityChanged] = useState(false);
 
+  const cancelledInvitations = useRef([]); // Track cancelled invitations locally
+
   const user = JSON.parse(localStorage.getItem("user") || "{}");
   const playerId = user?.id || user?.u_id;
 
-useEffect(() => {
-  if (!playerId) {
-    console.warn("Player ID not found in localStorage");
-    setLoadingInvitations(false);
-    setLoadingHistory(false);
-    return;
-  }
-
-  const fetchData = async () => {
-    try {
-      // Invitations
-      setLoadingInvitations(true);
-      const invRes = await axios.get(
-        `http://localhost:5001/api/player-invitations/${playerId}`
-      );
-      setInvitations(invRes.data || []);
-    } catch (err) {
-      console.error("Invitation fetch failed:", err);
-      setInvitations([]);
-    } finally {
+  useEffect(() => {
+    if (!playerId) {
+      console.warn("Player ID not found in localStorage");
       setLoadingInvitations(false);
-    }
-
-    try {
-      // Match History
-      setLoadingHistory(true);
-      const historyRes = await axios.get(
-        `http://localhost:5001/api/player-history/${playerId}`
-      );
-      setMatchHistory(historyRes.data || []);
-    } catch (err) {
-      console.error("History fetch failed:", err);
-      setMatchHistory([]);
-    } finally {
       setLoadingHistory(false);
+      return;
     }
 
-    try {
-      // Profile + Availability
-      const profileRes = await axios.get(
-        `http://localhost:5001/api/users/${playerId}`
-      );
-      const data = profileRes.data || {};
-      setUserProfile(data);
+    const fetchData = async () => {
+      // ================= Invitations =================
+      try {
+        setLoadingInvitations(true);
+        const invRes = await axios.get(
+          `http://localhost:5001/api/player-invitations/${playerId}`
+        );
+        const newInvitations = invRes.data || [];
 
-      const dbTimeSlots = {
-        morning: !!data.avail_morning,
-        afternoon: !!data.avail_afternoon,
-        evening: !!data.avail_evening,
-      };
+        // Detect cancelled invitations
+        const justCancelled = invitations.filter(
+          (oldInv) => !newInvitations.find((ni) => ni.pi_id === oldInv.pi_id)
+        ).map((inv) => ({ ...inv, invitation_status: "cancelled" }));
 
-      // ✅ Make sure null/undefined values are converted to false
-      setTimeSlots(dbTimeSlots);
-      setInitialTimeSlots(dbTimeSlots);
-    } catch (err) {
-      console.error("Profile fetch failed:", err);
-    }
-  };
+        // Store cancelled invitations
+        cancelledInvitations.current = [
+          ...cancelledInvitations.current,
+          ...justCancelled,
+        ];
 
-  fetchData();
-}, [playerId]);
+        // Merge and sort: cancelled first
+        const merged = [...cancelledInvitations.current, ...newInvitations];
+        merged.sort((a, b) => {
+          if (a.invitation_status === "cancelled" && b.invitation_status !== "cancelled") return -1;
+          if (b.invitation_status === "cancelled" && a.invitation_status !== "cancelled") return 1;
+          return 0;
+        });
 
+        setInvitations(merged);
+      } catch (err) {
+        console.error("Invitation fetch failed:", err);
+        setInvitations([]);
+      } finally {
+        setLoadingInvitations(false);
+      }
+
+      // ================= Match History =================
+      try {
+        setLoadingHistory(true);
+        const historyRes = await axios.get(
+          `http://localhost:5001/api/player-history/${playerId}`
+        );
+        setMatchHistory(historyRes.data || []);
+      } catch (err) {
+        console.error("History fetch failed:", err);
+        setMatchHistory([]);
+      } finally {
+        setLoadingHistory(false);
+      }
+
+      // ================= Profile + Availability =================
+      try {
+        const profileRes = await axios.get(
+          `http://localhost:5001/api/users/${playerId}`
+        );
+        const data = profileRes.data || {};
+        setUserProfile(data);
+
+        const dbTimeSlots = {
+          morning: !!data.avail_morning,
+          afternoon: !!data.avail_afternoon,
+          evening: !!data.avail_evening,
+        };
+        setTimeSlots(dbTimeSlots);
+        setInitialTimeSlots(dbTimeSlots);
+      } catch (err) {
+        console.error("Profile fetch failed:", err);
+      }
+    };
+
+    fetchData();
+  }, [playerId]);
 
   // ====================== Invitation Response ======================
   const handleInvitationResponse = async (invitationId, response) => {
@@ -101,7 +121,17 @@ useEffect(() => {
       const res = await axios.get(
         `http://localhost:5001/api/player-invitations/${playerId}`
       );
-      setInvitations(res.data || []);
+      const newInvitations = res.data || [];
+
+      // Merge with cancelled invitations
+      const merged = [...cancelledInvitations.current, ...newInvitations];
+      merged.sort((a, b) => {
+        if (a.invitation_status === "cancelled" && b.invitation_status !== "cancelled") return -1;
+        if (b.invitation_status === "cancelled" && a.invitation_status !== "cancelled") return 1;
+        return 0;
+      });
+
+      setInvitations(merged);
 
       if (window.updateBookings) window.updateBookings();
 
@@ -118,8 +148,8 @@ useEffect(() => {
       const updated = { ...prev, [slot]: !prev[slot] };
       setAvailabilityChanged(
         updated.morning !== initialTimeSlots.morning ||
-          updated.afternoon !== initialTimeSlots.afternoon ||
-          updated.evening !== initialTimeSlots.evening
+        updated.afternoon !== initialTimeSlots.afternoon ||
+        updated.evening !== initialTimeSlots.evening
       );
       return updated;
     });
@@ -170,7 +200,11 @@ useEffect(() => {
                             ? "bg-warning"
                             : inv.invitation_status === "accepted"
                             ? "bg-success"
-                            : "bg-danger"
+                            : inv.invitation_status === "rejected"
+                            ? "bg-danger"
+                            : inv.invitation_status === "cancelled"
+                            ? "bg-danger"
+                            : ""
                         }`}
                       >
                         {inv.invitation_status}
@@ -209,6 +243,7 @@ useEffect(() => {
                       </span>
                     </div>
 
+                    {/* Only show buttons for pending invitations */}
                     {inv.invitation_status === "pending" && (
                       <div className="d-flex gap-2">
                         <button
@@ -260,7 +295,6 @@ useEffect(() => {
                   <th>Date</th>
                   <th>Time</th>
                   <th>Team</th>
-                  
                   <th>Status</th>
                 </tr>
               </thead>
@@ -272,7 +306,6 @@ useEffect(() => {
                       {match.start_time} - {match.end_time}
                     </td>
                     <td>{match.team_name}</td>
-                    
                     <td>
                       <span
                         className={`badge ${
@@ -294,64 +327,63 @@ useEffect(() => {
     );
   };
 
-const renderAvailability = () => {
-  // ✅ Show loading if timeSlots are not loaded yet
-  if (timeSlots.morning === null) {
-    return <h5 style={{ textAlign: "center" }}>Loading availability...</h5>;
-  }
+  const renderAvailability = () => {
+    if (timeSlots.morning === null) {
+      return <h5 style={{ textAlign: "center" }}>Loading availability...</h5>;
+    }
 
-  return (
-    <div>
-      <h4 className="mb-4">Set Your Availability</h4>
-      <div className="row">
-        {[
-          { key: "morning", label: "Morning (7 AM – 12 PM)" },
-          { key: "afternoon", label: "Afternoon (12 PM – 4 PM)" },
-          { key: "evening", label: "Evening (4 PM – 9 PM)" },
-        ].map((slot) => (
-          <div className="col-md-4 mb-3" key={slot.key}>
-            <div
-              className={`card text-center ${
-                timeSlots[slot.key] ? "border-primary bg-primary text-white" : ""
-              }`}
-              style={{ minHeight: "120px", cursor: "pointer" }}
-              onClick={() => toggleTimeSlot(slot.key)}
-            >
-              <div className="card-body d-flex flex-column justify-content-center">
-                <h5>{slot.label}</h5>
-                <div className="mt-2">
-                  <i
-                    className={`bi ${
-                      timeSlots[slot.key] ? "bi-check-circle-fill" : "bi-circle"
-                    } fs-4`}
-                  ></i>
+    return (
+      <div>
+        <h4 className="mb-4">Set Your Availability</h4>
+        <div className="row">
+          {[
+            { key: "morning", label: "Morning (7 AM – 12 PM)" },
+            { key: "afternoon", label: "Afternoon (12 PM – 4 PM)" },
+            { key: "evening", label: "Evening (4 PM – 9 PM)" },
+          ].map((slot) => (
+            <div className="col-md-4 mb-3" key={slot.key}>
+              <div
+                className={`card text-center ${
+                  timeSlots[slot.key] ? "border-primary bg-primary text-white" : ""
+                }`}
+                style={{ minHeight: "120px", cursor: "pointer" }}
+                onClick={() => toggleTimeSlot(slot.key)}
+              >
+                <div className="card-body d-flex flex-column justify-content-center">
+                  <h5>{slot.label}</h5>
+                  <div className="mt-2">
+                    <i
+                      className={`bi ${
+                        timeSlots[slot.key] ? "bi-check-circle-fill" : "bi-circle"
+                      } fs-4`}
+                    ></i>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
 
-      <div className="mt-4 d-flex justify-content-between">
-        <button
-          className="btn btn-outline-secondary"
-          onClick={() =>
-            setTimeSlots({ morning: false, afternoon: false, evening: false })
-          }
-        >
-          Clear All
-        </button>
-        <button
-          className="btn btn-primary"
-          onClick={saveAvailability}
-          disabled={!availabilityChanged}
-        >
-          Save Availability
-        </button>
+        <div className="mt-4 d-flex justify-content-between">
+          <button
+            className="btn btn-outline-secondary"
+            onClick={() =>
+              setTimeSlots({ morning: false, afternoon: false, evening: false })
+            }
+          >
+            Clear All
+          </button>
+          <button
+            className="btn btn-primary"
+            onClick={saveAvailability}
+            disabled={!availabilityChanged}
+          >
+            Save Availability
+          </button>
+        </div>
       </div>
-    </div>
-  );
-};
+    );
+  };
 
   const renderProfile = () => (
     <div>
@@ -383,20 +415,19 @@ const renderAvailability = () => {
   return (
     <div className="container py-4">
       <div className="mb-4 d-flex justify-content-between align-items-center">
-  <div>
-    <h2>Player Dashboard</h2>
-    <p className="text-muted mb-0">
-      Welcome back,{" "}
-      <span className="fw-bold text-primary">
-        {userProfile.u_name || user.u_name || "Player"}
-      </span>
-    </p>
-  </div>
-  <div className="badge bg-primary fs-6 p-2">
-    {userProfile.player_position || user.player_position || "Player"}
-  </div>
-</div>
-
+        <div>
+          <h2>Player Dashboard</h2>
+          <p className="text-muted mb-0">
+            Welcome back,{" "}
+            <span className="fw-bold text-primary">
+              {userProfile.u_name || user.u_name || "Player"}
+            </span>
+          </p>
+        </div>
+        <div className="badge bg-primary fs-6 p-2">
+          {userProfile.player_position || user.player_position || "Player"}
+        </div>
+      </div>
 
       <ul className="nav nav-tabs mb-4">
         {[

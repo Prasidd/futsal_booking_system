@@ -32,31 +32,35 @@ const Login = ({ setUser, setIsAuth }) => {
       });
 
       const data = await response.json();
+
       console.log("===== LOGIN RESPONSE =====");
       console.log("Response.ok:", response.ok);
       console.log("Data received from backend:", data);
 
       if (!response.ok) throw new Error(data.message || "Login failed");
 
-      // ✅ Store in localStorage
+      // Store in localStorage
       localStorage.setItem("user", JSON.stringify(data));
       localStorage.setItem("isAuthenticated", "true");
 
-      // ✅ Update App state
+      // Update App state
       setUser(data);
       setIsAuth(true);
 
       console.log("User stored in localStorage");
       console.log("Role:", data.role);
 
-      // ✅ Redirect based on role
-      if (data.role === "team") navigate("/team/home", { replace: true });
-      else navigate("/player/dashboard", { replace: true });
-
-      console.log(
-        "Redirecting to",
-        data.role === "team" ? "/team/home" : "/player/dashboard"
-      );
+      // Redirect based on role
+      if (data.role === "admin") {
+        console.log("Redirecting to Admin Dashboard");
+        navigate("/admin/dashboard", { replace: true });
+      } else if (data.role === "team") {
+        console.log("Redirecting to Team Home");
+        navigate("/team/home", { replace: true });
+      } else {
+        console.log("Redirecting to Player Dashboard");
+        navigate("/player/dashboard", { replace: true });
+      }
     } catch (err) {
       console.error("Login error:", err);
       setError(err.message || "Invalid email or password");
